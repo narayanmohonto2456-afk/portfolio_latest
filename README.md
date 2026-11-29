@@ -83,6 +83,8 @@ Training data and the model artifact live under `app/ml/artifacts/` and are gene
 | [`app/services/`](app/services/) | GitHub API client and caching |
 | [`app/ml/`](app/ml/) | Data collection, training, evaluation, and inference |
 
-## Production build
+## Deploy to Render and Vercel
 
-For separate frontend and API hosts, set `VITE_API_BASE` to the public API URL before running `npm.cmd --prefix frontend run build`. Serve the generated `frontend/dist/` directory from your frontend host. Train the model in the backend environment, and include the public frontend origin in `ALLOWED_ORIGINS`.
+1. In Render, create a Blueprint from this repository. [`render.yaml`](render.yaml) defines a free Python web service, trains the classifier during the build, and checks `/api/health`. Once the deploy finishes, copy the service's public URL. If training hits a GitHub API limit, set `GITHUB_TOKEN` on the Render service and retry the deploy.
+2. In Vercel, import this repository and set the Root Directory to `frontend`. Select the Vite preset and set the production environment variable `VITE_API_BASE` to the Render service URL. Deploy the project.
+3. In Render, set `ALLOWED_ORIGINS` to the Vercel production origin, with no trailing slash. After Render redeploys, open the Vercel site and verify that the GitHub project list loads and the classifier returns a result.
