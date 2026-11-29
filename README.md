@@ -2,9 +2,19 @@
 
 A developer portfolio that combines an illustrated, scroll-driven React interface with a FastAPI backend. Visitors can browse my public GitHub projects, try a machine learning model for GitHub issue triage, and find me on [GitHub](https://github.com/narayanmohonto2456-afk) and [LinkedIn](https://www.linkedin.com/in/narayan-mohanta-python/).
 
+## Live deployment
+
+| Service | URL |
+| --- | --- |
+| Portfolio on Vercel | [Open the live portfolio](https://narayan-mohanta-portfolio.vercel.app/) |
+| FastAPI on Render | [API documentation](https://narayan-mohanta-portfolio-api.onrender.com/docs) |
+| Backend health | [Health endpoint](https://narayan-mohanta-portfolio-api.onrender.com/api/health) |
+
+The custom hostname `narayan-mohanta.is-a.dev` is pending DNS registration. Use the Vercel URL in the meantime.
+
 ## Features
 
-- **Project showcase** loads live repository data from GitHub. The API excludes forks and sorts by stars, then recency. The portfolio hides repositories whose primary language is HTML.
+- **Project showcase** loads public repository data from GitHub. The API falls back to a recent snapshot if GitHub rate-limits the request or is unavailable. The API excludes forks and sorts by stars, then recency. The portfolio hides repositories whose primary language is HTML.
 - **Interactive ML demo** accepts a GitHub issue title and optional description and suggests a bug, feature request, or documentation label.
 - **Illustrated interface** uses layered parallax, chapter navigation, and a scroll progress indicator. Visitors can pause the animations, and the interface respects the system's reduced-motion preference.
 
