@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import ALLOWED_ORIGINS, GITHUB_USERNAME, GITHUB_TOKEN
 from app.services import github_service
-from app.schemas.ml import HousePriceInput, HousePriceOutput
+from app.schemas.ml import IssueInput, IssuePrediction
 from app.ml import service as ml_service
 
 app = FastAPI(title="Portfolio API", version="0.1.0")
@@ -35,6 +35,6 @@ async def github_profile():
 async def github_repos():
     return await github_service.get_repos()
 
-@app.post("/api/ml/predict", response_model=HousePriceOutput)
-async def ml_predict(payload: HousePriceInput):
-    return ml_service.predict_house_price(payload)
+@app.post("/api/ml/predict", response_model=IssuePrediction)
+def ml_predict(payload: IssueInput):
+    return ml_service.classify_issue(payload)

@@ -1,20 +1,18 @@
-from pydantic import BaseModel, Field
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+IssueLabel = Literal["bug", "feature request", "documentation"]
 
 
-class HousePriceInput(BaseModel):
-    sqft: float = Field(..., gt=100, le=10000, description="Square footage")
-    bedrooms: int = Field(..., ge=1, le=10, description="Number of bedrooms")
-    bathrooms: int = Field(..., ge=1, le=10, description="Number of bathrooms")
-    location_score: float = Field(
-        ..., ge=0, le=10, description="Neighbourhood score (0 = poor, 10 = prime)"
-    )
+class IssueInput(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+    description: str = Field(default="", max_length=12_000)
 
 
-class HousePriceOutput(BaseModel):
-    predicted_price: float = Field(..., description="Predicted price in INR")
-    currency: str = "INR"
-    model_version: str = "house-lr-v1"
-    confidence_range: dict = Field(
-        default_factory=dict,
-        description="Estimated lower/upper bound (±8%)",
-    )
+class IssuePrediction(BaseModel):
+    model_config = ConfigDict(protected_namespaces=("model_validate", "model_dump"))
+
+    label: IssueLabel | None
+    score: float = Field(ge=0, le=1)
+    model_version: str = "issue-tfidf-v1"

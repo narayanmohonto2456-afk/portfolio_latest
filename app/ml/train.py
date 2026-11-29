@@ -1,52 +1,111 @@
-"""One-shot training script for the house price model.
-Run: python -m app.ml.train
-Generates app/ml/artifacts/house_model.pkl
-"""
-import numpy as np
-import joblib
+"""Train an issue classifier from closed, labeled public GitHub issues."""
+
+import json
+import re
+from collections import Counter
 from pathlib import Path
-from sklearn.linear_model import LinearRegression
 
-ARTIFACT_DIR = Path(__file__).parent / "artifacts"
-ARTIFACT_DIR.mkdir(exist_ok=True)
-MODEL_PATH = ARTIFACT_DIR / "house_model.pkl"
+import httpx
+import joblib
+from sklearn.dummy import DummyClassifier
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import classification_report, f1_score
+from sklearn.pipeline import make_pipeline
 
-# Synthetic data generator — realistic Kolkata-style pricing (INR)
-# Price ≈ base + sqft*rate + bedrooms*bd + bathrooms*ba + location*lc + noise
-np.random.seed(42)
-N = 5000
+from app.config import GITHUB_TOKEN
+from app.ml.service import MIN_LABEL_MARGIN, MODEL_PATH
 
-sqft = np.random.randint(400, 3500, N).astype(float)
-bedrooms = np.random.randint(1, 6, N).astype(float)
-bathrooms = np.random.randint(1, 5, N).astype(float)
-location_score = np.random.uniform(1.0, 10.0, N)
+REPOSITORIES = {
+    "pandas-dev/pandas": ("Bug", "Enhancement", "Docs"),
+    "scikit-learn/scikit-learn": ("Bug", "Enhancement", "Documentation"),
+    "numpy/numpy": ("00 - Bug", "01 - Enhancement", "04 - Documentation"),
+    "matplotlib/matplotlib": ("type: bug", "type: enhancement", "Documentation"),
+}
+LABELS = ("bug", "feature request", "documentation")
+HOLDOUT = "pandas-dev/pandas"
+DATA_PATH = MODEL_PATH.with_name("issues.json")
 
-# Base formula (INR): a 1000 sqft 3BHK in a good area ≈ ₹80 lakh
-price = (
-    1_500_000                       # base
-    + sqft * 6_500                  # ₹6,500 per sqft
-    + bedrooms * 400_000            # ₹4 lakh per extra bedroom
-    + bathrooms * 250_000           # ₹2.5 lakh per extra bathroom
-    + location_score * 500_000      # up to ₹50 lakh for top location
-)
-# Add realistic noise (±8%)
-price = price * np.random.uniform(0.92, 1.08, N)
 
-X = np.column_stack([sqft, bedrooms, bathrooms, location_score])
-y = price
+def collect_issues():
+    headers = {"Accept": "application/vnd.github+json"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
 
-model = LinearRegression()
-model.fit(X, y)
+    rows = {}
+    with httpx.Client(base_url="https://api.github.com", headers=headers, timeout=30) as client:
+        for repository, aliases in REPOSITORIES.items():
+            label_map = dict(zip((alias.casefold() for alias in aliases), LABELS))
+            for alias in aliases:
+                response = client.get(
+                    f"/repos/{repository}/issues",
+                    params={"state": "closed", "labels": alias, "per_page": 100},
+                )
+                response.raise_for_status()
 
-joblib.dump(model, MODEL_PATH)
+                for issue in response.json():
+                    if "pull_request" in issue:
+                        continue
+                    labels = {
+                        label_map[label["name"].casefold()]
+                        for label in issue["labels"]
+                        if label["name"].casefold() in label_map
+                    }
+                    if len(labels) != 1:
+                        continue
+                    title = issue["title"][:300]
+                    body = re.sub(r"<!--.*?-->", "", issue["body"] or "", flags=re.S)
+                    body = re.sub(r"^\s*#+\s+.*$", "", body, flags=re.M)[:12_000]
+                    rows[issue["id"]] = {
+                        "repository": repository,
+                        "text": f"{title}\n{body}",
+                        "label": labels.pop(),
+                    }
+    return list(rows.values())
 
-print(f"✅ Model trained on {N} samples")
-print(f"📦 Saved to {MODEL_PATH}")
-print(f"📊 Coefficients: {model.coef_.round(2).tolist()}")
-print(f"📊 Intercept:    {model.intercept_:.2f}")
-print(f"📊 R² on train:  {model.score(X, y):.4f}")
 
-# Sanity check
-sample = np.array([[1200, 3, 2, 8]])
-pred = model.predict(sample)[0]
-print(f"🔎 Sample prediction (1200 sqft, 3BHK, 2BA, loc=8): ₹{pred:,.0f}")
+def main():
+    MODEL_PATH.parent.mkdir(exist_ok=True)
+    if DATA_PATH.exists():
+        rows = json.loads(DATA_PATH.read_text(encoding="utf-8"))
+    else:
+        rows = collect_issues()
+
+    train = [row for row in rows if row["repository"] != HOLDOUT]
+    test = [row for row in rows if row["repository"] == HOLDOUT]
+    for split in (train, test):
+        if set(row["label"] for row in split) != set(LABELS):
+            raise ValueError("All issue classes must appear in both training and evaluation data.")
+
+    DATA_PATH.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    train_text = [row["text"] for row in train]
+    train_labels = [row["label"] for row in train]
+    test_text = [row["text"] for row in test]
+    test_labels = [row["label"] for row in test]
+
+    model = make_pipeline(
+        TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True),
+        LogisticRegression(class_weight="balanced", solver="newton-cg"),
+    )
+    model.fit(train_text, train_labels)
+    baseline = DummyClassifier(strategy="most_frequent").fit(train_text, train_labels)
+
+    print(f"Training examples: {len(train)} {dict(Counter(train_labels))}")
+    print(f"Held-out repository: {HOLDOUT} ({len(test)} examples)")
+    print(f"Majority baseline macro F1: {f1_score(test_labels, baseline.predict(test_text), average='macro'):.3f}")
+    print(classification_report(test_labels, model.predict(test_text), labels=LABELS, zero_division=0))
+    features = model[0].transform(test_text)
+    probabilities = model[-1].predict_proba(features)
+    probabilities.sort(axis=1)
+    accepted = (features.getnnz(axis=1) > 0) & (
+        probabilities[:, -1] - probabilities[:, -2] >= MIN_LABEL_MARGIN
+    )
+    print(f"Issues receiving a suggestion: {accepted.sum()}/{len(test)}")
+
+    temporary_model = MODEL_PATH.with_suffix(".tmp")
+    joblib.dump(model, temporary_model)
+    temporary_model.replace(MODEL_PATH)
+
+
+if __name__ == "__main__":
+    main()
