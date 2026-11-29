@@ -1,11 +1,17 @@
+from pathlib import Path
+
 import httpx
 from cachetools import TTLCache
 from fastapi import HTTPException
+from pydantic import TypeAdapter
 
 from app.config import GITHUB_USERNAME, GITHUB_TOKEN, CACHE_TTL_SECONDS
 from app.schemas.github import GitHubProfile, GitHubRepo
 
 _cache: TTLCache = TTLCache(maxsize=50, ttl=CACHE_TTL_SECONDS)
+_portfolio_repos = TypeAdapter(list[GitHubRepo]).validate_json(
+    Path(__file__).with_name("portfolio_repos.json").read_bytes()
+)
 
 def _headers() -> dict:
     headers = {
@@ -28,7 +34,7 @@ async def _get(path: str) -> dict | list:
 
     if resp.status_code == 404:
         raise HTTPException(status_code=404, detail="GitHub user not found")
-    if resp.status_code == 403:
+    if resp.status_code in (403, 429):
         raise HTTPException(status_code=429, detail="GitHub rate limit hit — add GITHUB_TOKEN to .env")
     if resp.status_code != 200:
         raise HTTPException(status_code=502, detail=f"GitHub API error {resp.status_code}")
@@ -42,9 +48,16 @@ async def get_profile() -> GitHubProfile:
     return GitHubProfile(**{k: raw.get(k) for k in GitHubProfile.model_fields})
 
 async def get_repos() -> list[GitHubRepo]:
-    raw = await _get(f"/users/{GITHUB_USERNAME}/repos?per_page=100&sort=updated&type=owner")
+    path = f"/users/{GITHUB_USERNAME}/repos?per_page=100&sort=updated&type=owner"
+    try:
+        raw = await _get(path)
+    except HTTPException as error:
+        if GITHUB_USERNAME.lower() != "narayanmohonto2456-afk" or error.status_code not in (429, 502):
+            raise
+        raw = [repo.model_dump() for repo in _portfolio_repos]
+        _cache[path] = raw
+
     repos = [r for r in raw if not r.get("fork")]
-    repos.sort(key=lambda r: (-r.get("stargazers_count", 0), r.get("updated_at", "")), reverse=False)
     # sort: highest stars first, then most recently updated
     repos.sort(key=lambda r: r.get("updated_at", ""), reverse=True)
     repos.sort(key=lambda r: r.get("stargazers_count", 0), reverse=True)
