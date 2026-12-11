@@ -6,11 +6,10 @@ A developer portfolio that combines an illustrated, scroll-driven React interfac
 
 | Service | URL |
 | --- | --- |
-| Portfolio on Vercel | [Open the live portfolio](https://narayan-mohanta-portfolio.vercel.app/) |
+| Live portfolio | [narayan-mohanta.is-a.dev](https://narayan-mohanta.is-a.dev/) |
+| Vercel fallback | [Open the Vercel deployment](https://narayan-mohanta-portfolio.vercel.app/) |
 | FastAPI on Render | [API documentation](https://narayan-mohanta-portfolio-api.onrender.com/docs) |
 | Backend health | [Health endpoint](https://narayan-mohanta-portfolio-api.onrender.com/api/health) |
-
-The custom hostname `narayan-mohanta.is-a.dev` is pending DNS registration. Use the Vercel URL in the meantime.
 
 ## Features
 
